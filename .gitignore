@@ -134,3 +134,6 @@ test-results/
 
 # Local release packaging checks
 release-output/
+
+# Local agent instructions. Not part of the published project.
+/AGENTS.md
