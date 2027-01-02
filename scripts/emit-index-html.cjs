@@ -75,8 +75,12 @@ class EmitIndexHtmlPlugin {
       compilation.hooks.processAssets.tap(
         { name: pluginName, stage: Compilation.PROCESS_ASSETS_STAGE_REPORT },
         () => {
-          const faviconHref = path.basename(this.options.favicon);
-          const html = renderIndexHtml(fs.readFileSync(this.options.template, 'utf8'), {
+          const templatePath = path.resolve(compiler.context, this.options.template);
+          const faviconPath = path.resolve(compiler.context, this.options.favicon);
+          compilation.fileDependencies.add(templatePath);
+          compilation.fileDependencies.add(faviconPath);
+          const faviconHref = path.basename(faviconPath);
+          const html = renderIndexHtml(fs.readFileSync(templatePath, 'utf8'), {
             passwordProtectionEnabled: this.options.passwordProtectionEnabled,
             contentSecurityPolicy: this.options.contentSecurityPolicy,
             referrerPolicy: this.options.referrerPolicy,
@@ -88,7 +92,7 @@ class EmitIndexHtmlPlugin {
           if (compilation.getAsset(filename)) throw new Error(filename + ' already exists');
           if (compilation.getAsset(faviconHref)) throw new Error(faviconHref + ' already exists');
           compilation.emitAsset(filename, new RawSource(html));
-          compilation.emitAsset(faviconHref, new RawSource(fs.readFileSync(this.options.favicon)));
+          compilation.emitAsset(faviconHref, new RawSource(fs.readFileSync(faviconPath)));
         }
       );
     });
