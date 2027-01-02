@@ -79,20 +79,27 @@ class EmitIndexHtmlPlugin {
           const faviconPath = path.resolve(compiler.context, this.options.favicon);
           compilation.fileDependencies.add(templatePath);
           compilation.fileDependencies.add(faviconPath);
-          const faviconHref = path.basename(faviconPath);
-          const html = renderIndexHtml(fs.readFileSync(templatePath, 'utf8'), {
-            passwordProtectionEnabled: this.options.passwordProtectionEnabled,
-            contentSecurityPolicy: this.options.contentSecurityPolicy,
-            referrerPolicy: this.options.referrerPolicy,
-            title: this.options.title,
-            faviconHref,
-            scriptSrc: mainScript(compilation)
-          });
-          const filename = this.options.filename || 'index.html';
-          if (compilation.getAsset(filename)) throw new Error(filename + ' already exists');
-          if (compilation.getAsset(faviconHref)) throw new Error(faviconHref + ' already exists');
-          compilation.emitAsset(filename, new RawSource(html));
-          compilation.emitAsset(faviconHref, new RawSource(fs.readFileSync(faviconPath)));
+          // A thrown processAssets hook makes webpack-cli exit watch mode.
+          try {
+            const faviconHref = path.basename(faviconPath);
+            const template = fs.readFileSync(templatePath, 'utf8');
+            const faviconBytes = fs.readFileSync(faviconPath);
+            const html = renderIndexHtml(template, {
+              passwordProtectionEnabled: this.options.passwordProtectionEnabled,
+              contentSecurityPolicy: this.options.contentSecurityPolicy,
+              referrerPolicy: this.options.referrerPolicy,
+              title: this.options.title,
+              faviconHref,
+              scriptSrc: mainScript(compilation)
+            });
+            const filename = this.options.filename || 'index.html';
+            if (compilation.getAsset(filename)) throw new Error(filename + ' already exists');
+            if (compilation.getAsset(faviconHref)) throw new Error(faviconHref + ' already exists');
+            compilation.emitAsset(filename, new RawSource(html));
+            compilation.emitAsset(faviconHref, new RawSource(faviconBytes));
+          } catch (error) {
+            compilation.errors.push(error instanceof Error ? error : new Error(String(error)));
+          }
         }
       );
     });

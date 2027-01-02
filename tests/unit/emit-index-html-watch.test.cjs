@@ -192,3 +192,117 @@ test('recompiles when the isolated template and favicon change', { timeout: 3000
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('stays in watch mode when the template is invalid, then rebuilds the fix', { timeout: 30000 }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'emit-index-html-watch-'));
+  const distPath = path.join(root, 'dist');
+  const entryPath = path.join(root, 'entry.js');
+  const templatePath = path.join(root, 'index.html');
+  const faviconPath = path.join(root, 'favicon.svg');
+  const htmlPath = path.join(distPath, 'index.html');
+  let compiler;
+  let watching;
+
+  try {
+    fs.writeFileSync(entryPath, "'use strict';\nglobalThis.__watchEntry = 1;\n");
+    fs.writeFileSync(templatePath, templateSource(TEMPLATE_MARKER_INITIAL));
+    fs.writeFileSync(faviconPath, '<svg xmlns="http://www.w3.org/2000/svg" id="initial"></svg>\n');
+
+    const state = { count: 0, error: null, latest: null };
+    compiler = webpack({
+      mode: 'development',
+      context: root,
+      entry: { main: entryPath },
+      output: {
+        path: distPath,
+        filename: '[name].[contenthash].js'
+      },
+      devtool: false,
+      performance: false,
+      cache: false,
+      infrastructureLogging: { level: 'error' },
+      plugins: [
+        new EmitIndexHtmlPlugin({
+          title: 'Watch Fixture',
+          passwordProtectionEnabled: false,
+          contentSecurityPolicy: "default-src 'none'",
+          referrerPolicy: 'no-referrer',
+          favicon: faviconPath,
+          filename: 'index.html',
+          template: templatePath
+        })
+      ]
+    });
+
+    const watcherBeforeInitial = compiler.watchFileSystem.watcher;
+    watching = compiler.watch({
+      aggregateTimeout: 100,
+      poll: 100,
+      ignored: (file) => isInside(distPath, file)
+    }, (err, stats) => {
+      const failed = Boolean(err) || Boolean(stats && stats.hasErrors());
+      let message = '';
+      if (err) message = err.message;
+      else if (failed) message = stats.toString({ preset: 'errors-warnings', colors: false });
+      state.latest = { fatal: err || null, failed, message };
+      state.error = err || null;
+      state.count += 1;
+    });
+
+    const initial = await waitForUpdate(state, 0, () => fs.existsSync(htmlPath));
+    if (initial !== 'updated') assert.fail('initial compilation did not finish');
+    if (state.latest.fatal || state.latest.failed) {
+      assert.fail('initial compilation failed: ' + state.latest.message);
+    }
+    await waitUntilWatcherQuiet(compiler, state, watcherBeforeInitial);
+
+    const countAfterInitial = state.count;
+    fs.writeFileSync(templatePath, templateSource(TEMPLATE_MARKER_INITIAL).replace('</head>', '</hed>'));
+    const brokenStarted = Date.now();
+    while (state.count === countAfterInitial) {
+      if (Date.now() - brokenStarted >= 8000) {
+        assert.fail('no further compilation occurred within 8 seconds after breaking the template');
+      }
+      await sleep(50);
+    }
+    assert.equal(state.latest.fatal, null, 'invalid template closed the watcher: ' + state.latest.message);
+    assert.equal(state.latest.failed, true);
+    assert.match(state.latest.message, /index template is missing <\/head>/);
+    const htmlDuringError = fs.readFileSync(htmlPath, 'utf8');
+    assert.match(htmlDuringError, /TEMPLATE_MARKER_INITIAL/);
+    assert.equal(htmlDuringError.includes('</hed>'), false);
+
+    let lastCount = state.count;
+    let quietSince = Date.now();
+    const quietStarted = Date.now();
+    while (Date.now() - quietSince < 500) {
+      if (Date.now() - quietStarted >= 8000) assert.fail('watcher did not become idle after the template error');
+      if (state.count !== lastCount) {
+        lastCount = state.count;
+        quietSince = Date.now();
+      }
+      await sleep(20);
+    }
+
+    const countAfterError = state.count;
+    fs.writeFileSync(templatePath, templateSource('TEMPLATE_MARKER_RECOVERED'));
+    const recovered = await waitForUpdate(state, countAfterError, () => {
+      return fs.readFileSync(htmlPath, 'utf8').includes('TEMPLATE_MARKER_RECOVERED');
+    });
+    if (recovered !== 'updated') {
+      assert.fail(recovered === 'none'
+        ? 'no further compilation occurred within 8 seconds after fixing the template'
+        : 'a compilation occurred but dist/index.html did not contain the fixed template');
+    }
+    assert.equal(state.latest.fatal, null);
+    assert.equal(state.latest.failed, false);
+  } finally {
+    if (watching) {
+      await new Promise((resolve) => watching.close(() => resolve()));
+    }
+    if (compiler) {
+      await new Promise((resolve) => compiler.close(() => resolve()));
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
